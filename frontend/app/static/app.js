@@ -150,3 +150,6 @@ async function init(){
   setInterval(tick,3000);
 }
 init().catch(e=>notify("Не вдалося підключитися до сервера: "+e.message));
+
+
+
