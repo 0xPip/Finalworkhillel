@@ -6,7 +6,7 @@ import json
 import os
 
 # файлы фронтенда берём прямо из папки frontend, ничего в ней не меняя
-app = Flask(__name__, template_folder="../../frontend/templates", static_folder="../../frontend/static")
+app = Flask(__name__, template_folder="../../frontend/app/templates", static_folder="../../frontend/app/static")
 app.json.sort_keys = False  # чтобы монеты шли в том порядке, как записаны
 lock = Lock()
 DATA_FILE = app.root_path + "/data.json"  # файл сохранения, лежит рядом с main.py
