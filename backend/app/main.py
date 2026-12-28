@@ -1,34 +1,225 @@
-from flask import Flask, jsonify
+from flask import Flask, render_template, jsonify, request
+from threading import Lock
+from datetime import datetime
+import random
 
-app = Flask(__name__)
+# файлы фронтенда берём прямо из папки frontend, ничего в ней не меняя
+app = Flask(__name__, template_folder="../../frontend/templates", static_folder="../../frontend/static")
+app.json.sort_keys = False  # чтобы монеты шли в том порядке, как записаны
+lock = Lock()
 
-prices = {"BTC": 60000, "ETH": 3000, "SOL": 150}
-balance = {"USD": 100000, "BTC": 0, "ETH": 0, "SOL": 0}
+FEE_RATE = 0.001
+
+coins = {
+    "BTC": {"name": "Bitcoin", "price": 96420.50, "change": 0, "decimals": 2},
+    "ETH": {"name": "Ethereum", "price": 3480.20, "change": 0, "decimals": 2},
+    "SOL": {"name": "Solana", "price": 218.75, "change": 0, "decimals": 3},
+    "BNB": {"name": "BNB", "price": 712.40, "change": 0, "decimals": 3},
+    "XRP": {"name": "XRP", "price": 2.41, "change": 0, "decimals": 4},
+    "DOGE": {"name": "Dogecoin", "price": 0.3862, "change": 0, "decimals": 5},
+    "ADA": {"name": "Cardano", "price": 1.08, "change": 0, "decimals": 4},
+    "TON": {"name": "Toncoin", "price": 5.62, "change": 0, "decimals": 3},
+}
+
+prices = {}
+balances = {"USDT": 10000.0}
+candle_history = {}
+history = []
+orders = []
+last_id = 0
+
+# начальные свечи за 30 дней
+now = int(datetime.now().timestamp())
+this_hour = now - now % 3600
+
+for coin in coins:
+    price = coins[coin]["price"]
+    prices[coin] = price
+    balances[coin] = 0.0
+    candles = []
+
+    # идём назад: от текущей цены в прошлое
+    for hour in range(720):
+        open_price = price * (1 + random.uniform(-0.004, 0.004))
+        candles.append({
+            "time": this_hour - hour * 3600,
+            "open": open_price,
+            "high": max(open_price, price) * (1 + random.uniform(0, 0.0018)),
+            "low": min(open_price, price) * (1 - random.uniform(0, 0.0018)),
+            "close": price,
+        })
+        price = open_price
+
+    candles.reverse()
+    candle_history[coin] = candles
+    coins[coin]["change"] = (prices[coin] / candles[-24]["open"] - 1) * 100
 
 
-@app.route("/")
-def home():
-    return jsonify({"message": "Crypto exchange backend works"})
+@app.get("/")
+def index():
+    return render_template("index.html")
 
 
-@app.route("/prices")
-def get_prices():
-    return jsonify(prices)
+@app.get("/api/state")
+def state():
+    with lock:
+        return jsonify(
+            coins=coins,
+            prices=prices,
+            balances=balances,
+            history=history,
+            orders=orders,
+            candle_history=candle_history,
+        )
 
 
-@app.route("/balance")
-def get_balance():
-    return jsonify(balance)
+@app.post("/api/tick")
+def tick():
+    with lock:
+        now = int(datetime.now().timestamp())
+        this_hour = now - now % 3600
+
+        for coin in coins:
+            candles = candle_history[coin]
+
+            # начался новый час - новая свеча
+            if this_hour > candles[-1]["time"]:
+                last_close = candles[-1]["close"]
+                candles.append({
+                    "time": this_hour,
+                    "open": last_close,
+                    "high": last_close,
+                    "low": last_close,
+                    "close": last_close,
+                })
+                candles.pop(0)
+
+            prices[coin] = prices[coin] * (1 + random.uniform(-0.0005, 0.0005))
+
+            candle = candles[-1]
+            candle["close"] = prices[coin]
+            candle["high"] = max(candle["high"], prices[coin])
+            candle["low"] = min(candle["low"], prices[coin])
+
+            coins[coin]["change"] = (prices[coin] / candles[-24]["open"] - 1) * 100
+
+        # проверяем лимитные ордера (orders[:] - копия списка, потому что удаляем из него)
+        for order in orders[:]:
+            coin = order["coin"]
+
+            if order["status"] != "Відкритий":
+                continue
+            if order["side"] == "buy" and prices[coin] > order["price"]:
+                continue
+            if order["side"] == "sell" and prices[coin] < order["price"]:
+                continue
+
+            if order["side"] == "buy":
+                balances[coin] += order["amount"]
+            else:
+                balances["USDT"] += order["total"] - order["fee"]
+
+            order["status"] = "Виконано"
+            history.append(order)
+            orders.remove(order)
+
+    return jsonify(ok=True)
 
 
-@app.route("/buy/<coin>/<int:amount>")
-def buy(coin, amount):
-    cost = prices[coin] * amount
-    if balance["USD"] < cost:
-        return jsonify({"error": "Not enough USD"}), 400
-    balance["USD"] = balance["USD"] - cost
-    balance[coin] = balance[coin] + amount
-    return jsonify(balance)
+@app.post("/api/order")
+def place_order():
+    global last_id
+
+    data = request.get_json(silent=True) or {}
+    coin = data.get("coin")
+    side = data.get("side")
+    order_type = data.get("type")
+
+    if coin not in coins or side not in ("buy", "sell") or order_type not in ("market", "limit"):
+        return jsonify(error="Некоректні дані ордера"), 400
+
+    try:
+        price = float(data.get("price"))
+        amount = float(data.get("amount"))
+    except (TypeError, ValueError):
+        return jsonify(error="Некоректна ціна або кількість"), 400
+
+    if not (0 < price < 1000000000 and 0 < amount < 1000000000):
+        return jsonify(error="Ціна та кількість мають бути більшими за нуль"), 400
+
+    with lock:
+        if order_type == "market":
+            price = prices[coin]
+
+        if side == "buy":
+            max_amount = balances["USDT"] / (price * (1 + FEE_RATE))
+            # запас 1%: цена успевает измениться, а кнопка 100% округляет вверх
+            if amount > max_amount * 1.01:
+                return jsonify(error="Недостатньо USDT на балансі"), 400
+        else:
+            max_amount = balances[coin]
+            if amount > max_amount + 0.000001:
+                return jsonify(error=f"Недостатньо {coin} на балансі"), 400
+
+        amount = min(amount, max_amount)
+
+        if amount <= 0:
+            return jsonify(error="Недостатньо коштів на балансі"), 400
+
+        total = price * amount
+        fee = total * FEE_RATE
+        last_id += 1
+
+        order = {
+            "id": last_id,
+            "time": datetime.now().strftime("%d.%m.%Y %H:%M:%S"),
+            "coin": coin,
+            "side": side,
+            "type": order_type,
+            "price": price,
+            "amount": amount,
+            "total": total,
+            "fee": fee,
+        }
+
+        # списываем то, что отдаём (для лимитного ордера это резерв)
+        if side == "buy":
+            balances["USDT"] = round(balances["USDT"] - total - fee, 8)
+        else:
+            balances[coin] = round(balances[coin] - amount, 8)
+
+        if order_type == "limit":
+            order["status"] = "Відкритий"
+            orders.append(order)
+            return jsonify(message="Лімітний ордер створено")
+
+        # рыночный ордер исполняется сразу
+        if side == "buy":
+            balances[coin] += amount
+        else:
+            balances["USDT"] += total - fee
+
+        order["status"] = "Виконано"
+        history.append(order)
+        return jsonify(message="Операцію успішно виконано")
 
 
-app.run(host="0.0.0.0", port=5000)
+@app.post("/api/cancel/<int:order_id>")
+def cancel_order(order_id):
+    with lock:
+        for order in orders:
+            if order["id"] == order_id and order["status"] == "Відкритий":
+                # возвращаем резерв
+                if order["side"] == "buy":
+                    balances["USDT"] += order["total"] + order["fee"]
+                else:
+                    balances[order["coin"]] += order["amount"]
+
+                order["status"] = "Скасований"
+                return jsonify(message="Ордер скасовано")
+
+    return jsonify(error="Активний ордер не знайдено"), 404
+
+
+if __name__ == "__main__":
+    app.run(debug=True, host="127.0.0.1", port=5000)
