@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MegaByte — Crypto Exchange</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <!-- тут підключаємо свічковий графік -->
+  <script src="https://unpkg.com/lightweight-charts@4.2.2/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+<div class="app">
+  <!-- тут лого і менюшка -->
+  <header class="topbar">
+    <div class="brand"><div class="logo">M</div><div>MEGABYTE<small>BUY • SELL • EXCHANGE</small></div></div>
+    <div class="top-actions">
+      <button class="theme-btn" id="themeBtn">light / dark Тема</button>
+      <button class="icon-btn" id="helpBtn" title="Довідка">ⓘ</button>
+      <div class="wallet"><b id="walletBalance">10,000.00 USDT</b><small>Демо-баланс</small></div>
+    </div>
+  </header>
+
+  <section class="ticker" id="ticker"></section>
+
+  <main class="layout">
+    <!-- тут графік монет -->
+    <section class="panel chart-panel">
+      <div class="panel-head"><b id="chartTitle">BTC/USDT · Bitcoin</b><span class="muted">● Ринок активний</span></div>
+      <div class="chart-tools">
+        <select id="coinSelect" aria-label="Криптовалюта"></select>
+        <button class="tool active" data-chart="candle">Свічки</button>
+        <button class="tool" data-chart="line">Лінія</button>
+        <span class="spacer"></span>
+        <button class="tool active" data-tf="1H">1Г</button>
+        <button class="tool" data-tf="4H">4Г</button>
+        <button class="tool" data-tf="1D">1Д</button>
+        <button class="tool" data-tf="1W">1Т</button>
+      </div>
+      <div class="chart-box"><div id="marketChart"></div></div>
+      <div class="chart-foot"><span id="chartPrice">Ціна завантажується…</span><span>Демо-ринок · автооновлення</span></div>
+    </section>
+
+    <section class="panel book-panel">
+      <div class="panel-head"><b>Стакан ордерів</b><span class="muted">USDT</span></div>
+      <div class="book-labels"><span>Ціна</span><span>Кількість</span><span>Разом</span></div>
+      <div id="asks"></div>
+      <div class="book-mid" id="bookPrice">—</div>
+      <div id="bids"></div>
+    </section>
+
+    <!-- тут форма ордера -->
+    <section class="panel form-panel">
+      <div class="panel-head"><b>Купівля / Продаж</b></div>
+      <div class="order-form">
+        <div class="switch">
+          <button id="buyTab" class="buy active">КУПИТИ</button>
+          <button id="sellTab" class="sell">ПРОДАТИ</button>
+        </div>
+        <label>Тип ордера</label>
+        <select class="full-input" id="orderType">
+          <option value="market">Маркет — за ринковою ціною</option>
+          <option value="limit">Лімітний — за вказаною ціною</option>
+        </select>
+        <label>Ціна</label>
+        <div class="input-wrap"><input id="priceInput" type="number" min="0" step="any"><span>USDT</span></div>
+        <label>Кількість</label>
+        <div class="input-wrap"><input id="amountInput" type="number" min="0" step="any" placeholder="0.00"><span id="coinUnit">BTC</span></div>
+        <div class="quick">
+          <button data-percent="25">25%</button><button data-percent="50">50%</button>
+          <button data-percent="75">75%</button><button data-percent="100">100%</button>
+        </div>
+        <div class="summary">
+          <div><span>Доступний баланс</span><b id="available">—</b></div>
+          <div><span>Сума</span><b id="total">0.00 USDT</b></div>
+          <div><span>Комісія (0.1%)</span><b id="fee">0.00 USDT</b></div>
+        </div>
+        <button id="submitOrder" class="submit buy-submit">КУПИТИ BTC</button>
+        <p class="fee-note">Комісія 0.1% · Тільки демоторгівля</p>
+      </div>
+    </section>
+  </main>
+
+  <section class="panel bottom-panel">
+    <nav class="tabs">
+      <button class="tab active" data-tab="orders">Відкриті ордери</button>
+      <button class="tab" data-tab="history">Історія угод</button>
+      <button class="tab" data-tab="assets">Мої активи</button>
+    </nav>
+    <div class="table-wrap" id="tableContent"></div>
+  </section>
+</div>
+
+
+<div class="toast" id="toast"></div>
+<!-- тут авторизація, пока без бекенда -->
+<div class="auth-backdrop" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+  <section class="auth-card">
+    <button class="auth-close" id="authClose" type="button" aria-label="Закрити">×</button>
+    <div class="auth-brand"><div class="logo">M</div><div>MEGABYTE<small>ACCOUNT ACCESS</small></div></div>
+    <h2 id="authTitle">Створити акаунт</h2>
+    <p class="auth-subtitle">Увійди або створи демо-профіль для перегляду інтерфейсу.</p>
+    <div class="auth-tabs"><button type="button" class="auth-tab active" data-auth-tab="register">Реєстрація</button><button type="button" class="auth-tab" data-auth-tab="login">Вхід</button></div>
+    <form id="authForm" autocomplete="off" novalidate>
+      <div class="auth-field" id="nameField"><label for="authName">Ім'я користувача</label><input id="authName" name="name" type="text" placeholder="Ваше ім'я" minlength="2"></div>
+      <div class="auth-field"><label for="authEmail">Електронна пошта</label><input id="authEmail" name="email" type="email" placeholder="name@example.com" required></div>
+      <div class="auth-field"><label for="authPassword">Пароль</label><input id="authPassword" name="password" type="password" placeholder="Мінімум 8 символів" minlength="8" required></div>
+      <div class="auth-field" id="confirmField"><label for="authConfirm">Підтвердження пароля</label><input id="authConfirm" name="confirm" type="password" placeholder="Повторіть пароль" minlength="8"></div>
+      <p class="auth-error" id="authError" aria-live="polite"></p>
+      <button class="submit" id="authSubmit" type="submit">Створити акаунт</button>
+    </form>
+    <button class="demo-link" id="demoContinue" type="button">Продовжити без реєстрації</button>
+    <p class="auth-disclaimer">Демо-форма: інформація залишається лише у формі браузера і нікуди не відправляється.</p>
+  </section>
+</div>
+
+<div class="modal-back" id="helpModal">
+  <div class="modal">
+    <h2>MegaByte Demo Exchange</h2>
+    <p>Це демонстраційна біржа. Ціни симулюються сервером, а всі кошти віртуальні. Реальні депозити, виведення та блокчейн-транзакції не підключені.</p>
+    <button class="submit" id="closeHelp">Зрозуміло</button>
+  </div>
+</div>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
+
